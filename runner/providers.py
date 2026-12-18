@@ -57,6 +57,28 @@ class LLMResponse:
     tool_calls: list[ToolCall]
     usage: Usage
     raw: object = None  # provider-native assistant content, for verbatim resend
+    #: model identity the SERVER reported for this call (response `model` /
+    #: Gemini `modelVersion`, plus `system_fingerprint` when given). Recorded
+    #: per turn so silent provider reroutes (e.g. gemini-3.5-flash served as
+    #: gemini-3.6-flash) are visible in the logs. None if the server omits it.
+    served_model: str | None = None
+
+
+def _served_model_of(raw) -> str | None:
+    """Best-effort extraction of the served model id from a raw response
+    (SDK object or dict). Never raises: recording must not break a run."""
+    try:
+        if isinstance(raw, dict):
+            name = raw.get("modelVersion") or raw.get("model")
+            fp = raw.get("system_fingerprint")
+        else:
+            name = getattr(raw, "model", None)
+            fp = getattr(raw, "system_fingerprint", None)
+        if not isinstance(name, str) or not name:
+            return None
+        return f"{name}|{fp}" if isinstance(fp, str) and fp else name
+    except Exception:
+        return None
 
 
 def _is_content_filter(msg: str) -> bool:
@@ -140,9 +162,13 @@ class ProviderAdapter:
             if self.rate_limiter is not None:
                 self.rate_limiter.acquire()
             try:
-                return self._parse(self._call_with_watchdog(
+                raw = self._call_with_watchdog(
                     system=system, messages=messages, tools=tools,
-                    max_tokens=max_tokens, temperature=temperature))
+                    max_tokens=max_tokens, temperature=temperature)
+                resp = self._parse(raw)
+                if resp.served_model is None:
+                    resp.served_model = _served_model_of(raw)
+                return resp
             except RetryableProviderError as e:
                 last = e
                 if isinstance(e, ProviderTimeoutError):
@@ -205,6 +231,36 @@ class ProviderAdapter:
 
 
 # --- Anthropic ------------------------------------------------------------------
+
+#: Amazon Bedrock inference-profile ids for the Claude models we may route
+#: there (verified with live calls 2026-11-08). claude-fable-5 is deliberately
+#: absent: Bedrock rejects it unless the account opts into a data-retention mode.
+_BEDROCK_CLAUDE_IDS = {
+    "claude-opus-4-8": "us.anthropic.claude-opus-4-8",
+    "claude-sonnet-5": "us.anthropic.claude-sonnet-5",
+    "claude-haiku-4-5-20251001": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+}
+
+
+def _bedrock_model_id(model: str) -> str | None:
+    """Bedrock id if this model is opted into the Bedrock route via the
+    comma-separated FMBENCH_BEDROCK_MODELS (env var or .env), else None."""
+    from runner.keys import get_secret
+    # an env var that is SET (even to "") overrides .env, so tests and
+    # one-off runs can switch the route off explicitly
+    raw = os.environ["FMBENCH_BEDROCK_MODELS"] \
+        if "FMBENCH_BEDROCK_MODELS" in os.environ \
+        else get_secret("FMBENCH_BEDROCK_MODELS")
+    wanted = {m.strip() for m in (raw or "")
+              .split(",") if m.strip()}
+    if model not in wanted:
+        return None
+    if model not in _BEDROCK_CLAUDE_IDS:
+        raise FatalProviderError(
+            f"{model} is in FMBENCH_BEDROCK_MODELS but has no verified "
+            "Bedrock id in _BEDROCK_CLAUDE_IDS")
+    return _BEDROCK_CLAUDE_IDS[model]
+
 
 #: interleaved thinking between tool calls on pre-4.6 models (haiku-4-5 etc.)
 #: needs this beta header; adaptive-thinking models get it automatically.
@@ -276,14 +332,34 @@ class AnthropicAdapter(ProviderAdapter):
         super().__init__(*args, **kwargs)
         import anthropic  # hard dep already installed
         self._anthropic = anthropic
-        self._client = anthropic.Anthropic(
-            api_key=self.api_key, timeout=self.timeout_s, max_retries=0)
+        # optional Amazon Bedrock route (same model, same Messages API; only
+        # auth/endpoint differ). Opt-in per model via FMBENCH_BEDROCK_MODELS;
+        # never a silent fallback: a requested route without a key is fatal.
+        self._wire_model = self.model
+        bedrock_id = _bedrock_model_id(self.model)
+        if bedrock_id:
+            from runner.keys import get_secret
+            token = get_secret("AWS_BEARER_TOKEN_BEDROCK")
+            if not token:
+                raise FatalProviderError(
+                    f"{self.model} is routed to Bedrock (FMBENCH_BEDROCK_MODELS)"
+                    " but AWS_BEARER_TOKEN_BEDROCK is not set")
+            self._client = anthropic.AnthropicBedrock(
+                api_key=token,
+                aws_region=get_secret("FMBENCH_BEDROCK_REGION") or "us-east-1",
+                timeout=self.timeout_s, max_retries=0)
+            self._wire_model = bedrock_id
+        else:
+            self._client = anthropic.Anthropic(
+                api_key=self.api_key, timeout=self.timeout_s, max_retries=0)
         self._no_temperature = self.model.startswith(
             self._NO_TEMPERATURE_PREFIXES)
         self._thinking_mode = _anthropic_thinking_mode(self.model)
         # thinking mode in the stamp: pools with thinking on/off must never be
-        # mixed silently (same rule as OpenAIResponsesAdapter's effort stamp)
-        self.adapter_name = f"anthropic-messages:{self._thinking_mode}"
+        # mixed silently (same rule as OpenAIResponsesAdapter's effort stamp);
+        # the serving route is stamped too (@bedrock)
+        self.adapter_name = (f"anthropic-messages:{self._thinking_mode}"
+                             + ("@bedrock" if bedrock_id else ""))
         # server quirks learned from rejections (mirrors the OpenAI adapters)
         self._learned: dict = {}
 
@@ -300,7 +376,8 @@ class AnthropicAdapter(ProviderAdapter):
         wire_msgs = [self._to_wire(m) for m in messages]
         _mark_last_block(wire_msgs)
         req = {"max_tokens": max_tokens, "messages": wire_msgs,
-               "model": self.model, "system": sys_blocks,
+               "model": getattr(self, "_wire_model", self.model),
+               "system": sys_blocks,
                "tools": wire_tools}
         # lazy so build_request stays a pure function of the model (tests
         # construct via __new__); the learned flag from self-heal still wins
@@ -403,7 +480,8 @@ class AnthropicAdapter(ProviderAdapter):
                     req.pop("thinking")
                     req.pop("extra_headers", None)
                     self._learned["_no_thinking"] = True
-                    self.adapter_name = "anthropic-messages:none-healed"
+                    self.adapter_name = ("anthropic-messages:none-healed"
+                                         + ("@bedrock" if self._wire_model != self.model else ""))
                     return self._create_with_budget_heal(req)
                 raise
         except a.RateLimitError as e:
@@ -505,6 +583,8 @@ def _compat_reasoning(model: str) -> tuple[dict, str | None]:
     m = model.lower()
     if m.startswith(("deepseek-ai/deepseek-v4", "qwen/qwen3.7",
                      "zai-org/glm-5.2", "moonshotai/kimi-k2.6",
+                     "moonshotai/kimi-k3",  # rebuttal substitute; reasons by
+                     # default on Together (probed 2026-11-09), pinned like K2.6
                      "minimaxai/minimax-m")):  # M-series: reasoning family,
         # Together serving default ON — pinned explicitly like the others
         return {"extra_body": {"reasoning": {"enabled": True}}}, "reasoning-on"
@@ -604,7 +684,10 @@ class OpenAICompatAdapter(ProviderAdapter):
         reasoning_accum: dict[str, list] = {}
         tool_accum: dict = {}
         usage = None
+        served = fp = None
         for chunk in self._client.chat.completions.create(**req):
+            served = getattr(chunk, "model", None) or served
+            fp = getattr(chunk, "system_fingerprint", None) or fp
             if getattr(chunk, "usage", None):
                 usage = chunk.usage
             if not chunk.choices:
@@ -636,7 +719,8 @@ class OpenAICompatAdapter(ProviderAdapter):
         if usage is None:  # server sent no usage frame; zeros beat a crash
             usage = NS(prompt_tokens=0, completion_tokens=0,
                        prompt_tokens_details=None)
-        return NS(choices=[NS(message=msg)], usage=usage)
+        return NS(choices=[NS(message=msg)], usage=usage, model=served,
+                  system_fingerprint=fp)
 
     def _request(self, **kw):
         o = self._openai
@@ -1025,7 +1109,9 @@ def _gemini_thinking_level(model: str) -> str | None:
     the previous implicit behavior (returns None -> no thinkingConfig sent).
     """
     m = model.lower()
-    if m.startswith("gemini-3.5"):
+    # gemini-3.6-flash: documented default "medium" (Google thinking docs,
+    # checked 2026-11-09); it replaces gemini-3.5-flash in the rebuttal arena
+    if m.startswith(("gemini-3.5", "gemini-3.6")):
         default = "medium"
     elif m.startswith("gemini-3"):
         default = "high"
@@ -1218,6 +1304,7 @@ META_BASE_URL = "https://api.meta.ai/v1"  # Meta AI API, OpenAI-compatible
 # (successor to api.llama.com, which was wound down 2026-07-06; verified live
 # 2026-07-14 — /models lists muse-spark-1.1, chat.completions face works)
 XAI_BASE_URL = "https://api.x.ai/v1"                # xAI Grok, OpenAI-compatible
+GLM_BASE_URL = os.environ.get("FMBENCH_GLM_BASE_URL", "")  # optional self-hosted GLM endpoint
 
 # Model families that need the Responses API for reasoning + function tools
 # (chat.completions rejects the combination and the compat adapter self-heals
@@ -1259,7 +1346,8 @@ def adapter_name_for_model(model: str, base_url: str | None = None) -> str:
         return _compat_adapter_name(model)
     if model.startswith("claude"):
         return (f"{AnthropicAdapter.adapter_name}:"
-                f"{_anthropic_thinking_mode(model)}")
+                f"{_anthropic_thinking_mode(model)}"
+                + ("@bedrock" if _bedrock_model_id(model) else ""))
     if model.startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
         if _openai_use_responses(model):
             return (f"{OpenAIResponsesAdapter.adapter_name}:"
@@ -1292,6 +1380,8 @@ def make_adapter(model: str, api_key: str | None = None,
         return OpenAICompatAdapter(model, api_key, **kw)
     if model.startswith("gemini"):
         return GoogleAdapter(model, api_key, **kw)
+    if model.lower().startswith("glm"):  # GLM, OpenAI-compatible endpoint
+        return OpenAICompatAdapter(model, api_key, base_url=GLM_BASE_URL, **kw)
     if "/" in model:  # Together (OpenAI-compatible) namespaced id, e.g. deepseek-ai/…
         return OpenAICompatAdapter(model, api_key,
                                    base_url=TOGETHER_BASE_URL, **kw)

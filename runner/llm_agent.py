@@ -212,6 +212,12 @@ class LLMAgent:
         fill = {"picks": [], "auto_fill": True}
         env = game.call_tool("submit_draft", fill)
         if env.get("ok"):
+            if self.recorder is not None:
+                # must reach the replay log like the play() anti-deadlock
+                # path, or resume bricks at this DRAFT stop (observed in
+                # a Kimi-K3 run). League seats have no recorder: seat_call_tool
+                # already logs every call, so this never double-writes.
+                self.recorder.action(_stop_id(game), "submit_draft", fill)
             self.diagnostics["draft_autofilled"] = \
                 self.diagnostics.get("draft_autofilled", 0) + 1
             self._drafted_this_stop = True
@@ -242,7 +248,8 @@ class LLMAgent:
                 self.recorder.turn(_stop_id(game), turn, resp.text,
                                    [{"args": dict(tc.args or {}),
                                      "name": tc.name}
-                                    for tc in resp.tool_calls])
+                                    for tc in resp.tool_calls],
+                                   served_model=resp.served_model)
             if not resp.tool_calls:
                 self.diagnostics["implicit_advances"] += 1
                 if self._draft_stop:
@@ -362,6 +369,11 @@ class LLMAgent:
                 system=self.system, messages=messages, tools=self.tools,
                 max_tokens=mt, temperature=0)
             self.cost.add(resp.usage)
+            # per-run tally of the model ids the provider reported serving;
+            # lands in result["diagnostics"] and every stop_end record
+            sm = getattr(resp, "served_model", None) or "unreported"
+            served = self.diagnostics.setdefault("served_models", {})
+            served[sm] = served.get(sm, 0) + 1
             if not _dead_turn(resp) or attempt == 2:
                 break
             # dead turn: HTTP-200 but neither text nor tool calls — thinking

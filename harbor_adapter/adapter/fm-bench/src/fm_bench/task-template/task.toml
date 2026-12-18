@@ -1,0 +1,51 @@
+# Template: the adapter fills the placeholders in braces (fm_bench/adapter.py).
+version = "1.0"
+
+# The settled result leaves the game sidecar as an artifact of that service.
+# Harbor reads it from the sidecar's own filesystem, which the agent cannot
+# write to, and hands it to the verifier.
+artifacts = [
+    { source = "/fm-out", service = "game" },
+]
+
+[task]
+name = "fm-bench/{task_id}"
+# the authors of FM-Bench, not of this adapter
+authors = [
+    { name = "Tianyou Wang" },
+    { name = "Chongyang Gao", email = "chongyanggao2026@u.northwestern.edu" },
+]
+keywords = ["games", "long-horizon", "management", "tool-use"]
+
+[metadata]
+difficulty = "hard"
+category = "games"
+tags = ["fm-bench", "solo", "{years}-year"]
+seed_id = "{seed_id}"
+# sha256 of the engine files copied into the sidecar (engine/, score/,
+# params.yaml); the sidecar refuses to start on other files and reports this
+# hash with every result
+engine_hash = "{engine_hash}"
+
+[agent]
+# one game is several hundred decision stops; a model run takes hours
+timeout_sec = {agent_timeout}
+
+[verifier]
+timeout_sec = 600.0
+# the verifier runs in its own container (tests/Dockerfile), not the agent's
+environment_mode = "separate"
+
+# After the agent phase has ended and the agent container has been stopped,
+# the sidecar settles the run and writes /fm-out. No endpoint the agent can
+# reach settles or scores the run.
+[[verifier.collect]]
+service = "game"
+command = "python3 /app/collect.py"
+timeout_sec = 300.0
+
+[environment]
+build_timeout_sec = 900.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240

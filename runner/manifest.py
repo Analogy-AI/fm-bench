@@ -69,17 +69,22 @@ class RunRecorder:
         self.manifest["stops_completed"] = \
             self.manifest.get("stops_completed", 0) + 1
         self.manifest["cost"] = cost_summary
+        if diagnostics.get("served_models"):
+            # cumulative tally of provider-reported model ids (version audit)
+            self.manifest["served_models"] = dict(diagnostics["served_models"])
         self._write_manifest()
 
     def turn(self, stop_id: str | None, turn: int, text: str | None,
-             tool_calls: list[dict]) -> None:
+             tool_calls: list[dict], served_model: str | None = None) -> None:
         """Full-trajectory transcript: one line per LLM turn (visible text +
         tool calls). Separate file from actions.jsonl, which records only
-        committed actions and drives replay; this one is for analysis."""
-        self._append(self.dir / "transcript.jsonl",
-                     {"stop_id": stop_id, "text": text,
-                      "tool_calls": tool_calls, "turn": turn,
-                      "type": "llm_turn"})
+        committed actions and drives replay; this one is for analysis.
+        served_model = the model id the provider reported for this call."""
+        rec = {"stop_id": stop_id, "text": text,
+               "tool_calls": tool_calls, "turn": turn, "type": "llm_turn"}
+        if served_model is not None:
+            rec["served_model"] = served_model
+        self._append(self.dir / "transcript.jsonl", rec)
 
     def suspend(self, cost_summary: dict) -> None:
         """Cap trip in suspend mode: pause WITHOUT settling. The on-disk

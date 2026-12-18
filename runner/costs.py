@@ -18,6 +18,7 @@ PRICES = {
     "claude-fable-5": (10.00, 50.00, 12.50, 1.00),
     "claude-haiku-4-5": (1.00, 5.00, 1.25, 0.10),
     "claude-opus-4-8": (5.00, 25.00, 6.25, 0.50),
+    "claude-opus-5": (5.00, 25.00, 6.25, 0.50),
     "claude-sonnet-4-6": (3.00, 15.00, 3.75, 0.30),
     "claude-sonnet-5": (3.00, 15.00, 3.75, 0.30),
     # OpenAI (cached input ~0.1x; no separate write charge -> write = input)
@@ -41,7 +42,15 @@ PRICES = {
     # Together catalog 2026-07-14 (queried live): MiniMax-M3 $0.3/$1.2, 512K ctx
     "MiniMaxAI/MiniMax-M3": (0.30, 1.20, 0.30, 0.30),
     "moonshotai/Kimi-K2.6": (1.20, 4.50, 1.20, 0.30),
+    # Together catalog queried live 2026-08-30 (1M ctx)
+    "moonshotai/Kimi-K3": (3.00, 15.00, 3.00, 0.30),
     "zai-org/GLM-5.2": (1.40, 4.40, 1.40, 0.35),
+    # rebuttal substitutes (2026-11-08). Together list prices queried live;
+    # cache-read rates estimated. gemini-3.6-flash is priced at the 3.5-flash
+    # row (Google lists 3.6 as cheaper, so this is conservative for the cap).
+    "deepseek-ai/DeepSeek-V4-Pro-0813": (1.32, 3.96, 1.32, 0.20),
+    "MiniMaxAI/MiniMax-M3.1-Flash": (0.15, 0.60, 0.15, 0.15),
+    "gemini-3.6-flash": (1.00, 6.00, 1.00, 0.25),
     # xAI / Meta (launch pricing 2026-07)
     "Muse-Spark-1.1": (1.25, 4.25, 1.25, 0.31),
     "muse-spark-1.1": (1.25, 4.25, 1.25, 0.31),  # server's canonical (lower) id

@@ -82,6 +82,7 @@ runner/    the LLM loop: provider adapters, prompt-cache, retries, resume, spend
 - `scripts/rescore.py` — re-score stored runs under the current scoring version, offline.
 - `scripts/anchor_table.py` — re-measure the scripted anchor ladder (`random` / `idle` / `greedy` / `heuristic` / `oracle_v0` / `oracle_v2`) on public seeds and print it as a provenance-stamped table. This is the source of the ladder in [`docs/FM_BENCH_GUIDE.md`](docs/FM_BENCH_GUIDE.md) §5.2; run it after any change to `params.yaml`, `score/` or a baseline.
 - `tests/` — determinism, replay, truth-isolation, and calibration checks (`python -m pytest`).
+- `harbor_adapter/` — the [Harbor](https://github.com/harbor-framework/harbor) adapter of the Solo track, the reference policy behind its oracle, and the scripts that reproduce its parity experiments. See [`harbor_adapter/README.md`](harbor_adapter/README.md).
 
 ## Evaluation protocol (summary)
 

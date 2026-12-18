@@ -97,7 +97,7 @@ Links:
 - Dataset PR: TBD
 - Parity PR: TBD
 
-The `harbor_adapter/` scripts this README names (`oracle_v4.py`, `record_oracle.py`, `score_original_runs.py`, `parity_transport_check.py`) and the harness revision for parity are in the fork's `harbor-adapter` branch, which is proposed to the original repository as a pull request. Its `harbor_adapter/README.md` has the reproduction steps for both sides. At the pinned commit of the original repository the engine, the scorer, the parameters and the rulebook are identical to the fork's; its harness (`runner/`) is older, and the differences are served-model logging, prices, an optional Bedrock route and settings of models added later. The fork's `harness_hash` is `cc96d1026ee4…`. The sanity run above used a working copy that differs from it in one comment line (`43155ec9d1f8…`).
+The `harbor_adapter/` scripts this README names (`oracle_v4.py`, `record_oracle.py`, `score_original_runs.py`, `parity_transport_check.py`) and the harness revision for parity are in the `harbor-adapter` branch of the fork linked above. Its `harbor_adapter/README.md` has the reproduction steps for both sides. At the pinned commit of the original repository the engine, the scorer, the parameters and the rulebook are identical to the fork's; its harness (`runner/`) is older, and the differences are served-model logging, prices, an optional Bedrock route and settings of models added later. The fork's `harness_hash` is `cc96d1026ee4…`. The sanity run above used a working copy that differs from it in one comment line (`43155ec9d1f8…`).
 
 Reproduction, original side (from an FM-Bench checkout; run it once per parity run):
 

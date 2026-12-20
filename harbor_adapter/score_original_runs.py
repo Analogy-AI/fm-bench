@@ -15,10 +15,16 @@ with the recorded one: a run that reproduces was played on an engine that
 behaves the same as this one along its whole trajectory, whichever commit it
 was started on.
 
+Runs made with different provider clients are not one sample: a run through a
+gateway (run_benchmark.py --base-url, provider_adapter "openai-chat...") uses
+another client and other model settings than a direct run of the same model id.
+The script refuses to average such a mix; --adapter NAME keeps one kind.
+
 Usage (repo root):
   python harbor_adapter/score_original_runs.py RUN_ID [RUN_ID ...]
   python harbor_adapter/score_original_runs.py --model MODEL   # every matching run of MODEL
   python harbor_adapter/score_original_runs.py --model MODEL --replay
+  python harbor_adapter/score_original_runs.py --model MODEL --adapter openai-chat
 """
 
 from __future__ import annotations
@@ -88,6 +94,10 @@ def main() -> None:
     ap.add_argument("--replay", action="store_true",
                     help="replay each run on this checkout's engine and compare scores")
     ap.add_argument("--model", help="add every matching run of this model in results/runs")
+    ap.add_argument("--adapter", metavar="NAME",
+                    help="keep only runs whose provider_adapter is NAME (the last "
+                         "column of each run's line), e.g. openai-chat for runs "
+                         "made with run_benchmark.py --base-url")
     args = ap.parse_args()
     ids = list(args.run_ids)
     if args.model:
@@ -98,10 +108,13 @@ def main() -> None:
     if not ids:
         ap.error("give run ids, or --model MODEL with at least one matching run")
 
-    s_finals, rewards = [], []
+    s_finals, rewards, adapters = [], [], set()
     for rid in ids:
         m = json.loads((RUNS / rid / "manifest.json").read_text(encoding="utf-8"))
         bad = problems(m)
+        adapter = m["config"].get("provider_adapter")
+        if not bad and args.adapter and adapter != args.adapter:
+            bad = [f"adapter={adapter}"]
         if bad:
             print(f"{rid:52s} left out: {', '.join(bad)}")
             continue
@@ -109,9 +122,10 @@ def main() -> None:
         r = reward(s, SEED)
         s_finals.append(s)
         rewards.append(r)
+        adapters.add(str(adapter))
         line = (f"{rid:52s} S_final {s:8.4f} reward {r:.4f} {m.get('settle_reason')} "
                 f"engine_commit {m.get('engine_commit')} "
-                f"adapter {m['config'].get('provider_adapter')}")
+                f"adapter {adapter}")
         if args.replay:
             rs, rh = replayed(rid)
             line += (f" | replay {rs:.4f} {'same' if abs(rs - s) < 5e-5 else 'DIFFERENT'} "
@@ -119,6 +133,11 @@ def main() -> None:
         print(line)
     if not s_finals:
         sys.exit("no parity runs among the given ids")
+    if len(adapters) > 1:
+        sys.exit("these runs were made with different provider clients "
+                 f"({', '.join(sorted(adapters))}), so they are not one sample "
+                 "and no mean is printed. Keep one kind with --adapter NAME, or "
+                 "give the run ids of one kind.")
 
     for name, xs in (("s_final", s_finals), ("reward", rewards)):
         mean, sem = mean_sem(xs)

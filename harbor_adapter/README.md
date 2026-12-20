@@ -63,7 +63,7 @@ export GATEWAY_API_KEY=...
     --ak gateway_base_url=<gateway url> --ak gateway_api_key_env=GATEWAY_API_KEY
 ```
 
-With `--base-url` the runner uses its OpenAI-compatible client for every model, so provider-specific clients and their settings (Gemini's thinking level, for one) are not used, and the model id goes to the gateway unchanged. The key is read from the named variable only. Each run records the client it used as `provider_adapter` (`openai-chat` through a gateway); `score_original_runs.py` prints it.
+With `--base-url` the runner uses its OpenAI-compatible client for every model, so provider-specific clients and their settings (Gemini's thinking level, for one) are not used, and the model id goes to the gateway unchanged. The key is read from the named variable only. Each run records the client it used as `provider_adapter` (`openai-chat` through a gateway, with a suffix for some model ids). `score_original_runs.py` prints it for every run and refuses to average runs made with different clients, so a gateway run is never pooled with a direct run of the same model id; `--adapter openai-chat` keeps the gateway runs.
 
 ## Checks that need no API key
 

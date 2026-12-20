@@ -25,8 +25,8 @@ def runs(tmp_path, monkeypatch):
     monkeypatch.setattr(sor, "RUNS", tmp_path)
     _run(tmp_path, "direct_1", 80.0, "google-genai:thinking-high")
     _run(tmp_path, "direct_2", 82.0, "google-genai:thinking-high")
-    _run(tmp_path, "gateway_1", 60.0, "openai-chat")
-    _run(tmp_path, "gateway_2", 64.0, "openai-chat")
+    _run(tmp_path, "gateway_1", 60.0, "openai-chat@gateway")
+    _run(tmp_path, "gateway_2", 64.0, "openai-chat@gateway")
     return tmp_path
 
 
@@ -39,7 +39,7 @@ def test_a_mix_of_clients_is_not_averaged(runs, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         _main(monkeypatch, "--model", "gemini-3-flash-preview")
     msg = str(e.value)
-    assert "google-genai:thinking-high" in msg and "openai-chat" in msg
+    assert "google-genai:thinking-high" in msg and "openai-chat@gateway" in msg
     assert "--adapter" in msg
     out = capsys.readouterr().out
     # every run is still listed with its client, but there is no mean
@@ -53,7 +53,7 @@ def test_explicit_ids_of_both_kinds_are_refused_too(runs, monkeypatch):
 
 
 def test_adapter_keeps_one_kind(runs, monkeypatch, capsys):
-    _main(monkeypatch, "--model", "gemini-3-flash-preview", "--adapter", "openai-chat")
+    _main(monkeypatch, "--model", "gemini-3-flash-preview", "--adapter", "openai-chat@gateway")
     out = capsys.readouterr().out
     assert "s_final: 62.0000" in out and "over 2 run(s)" in out
     assert out.count("left out: adapter=google-genai:thinking-high") == 2
@@ -61,6 +61,16 @@ def test_adapter_keeps_one_kind(runs, monkeypatch, capsys):
     _main(monkeypatch, "--model", "gemini-3-flash-preview",
           "--adapter", "google-genai:thinking-high")
     assert "s_final: 81.0000" in capsys.readouterr().out
+
+
+def test_the_same_client_through_a_gateway_is_another_kind(tmp_path, monkeypatch):
+    # the direct client of this model is the OpenAI-compatible one too
+    monkeypatch.setattr(sor, "RUNS", tmp_path)
+    model = "deepseek-ai/DeepSeek-V4"
+    _run(tmp_path, "direct", 70.0, "openai-chat:reasoning-on", model=model)
+    _run(tmp_path, "gateway", 72.0, "openai-chat:reasoning-on@gateway", model=model)
+    with pytest.raises(SystemExit, match="different provider clients"):
+        _main(monkeypatch, "--model", model)
 
 
 def test_one_kind_needs_no_option(runs, monkeypatch, capsys):

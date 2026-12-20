@@ -506,6 +506,11 @@ def gateway_adapter_factory(base_url: str, api_key_env: str):
 
     The key is read from the named variable only. A provider key that happens
     to be in the environment is never sent to another host.
+
+    The adapter's name gets the suffix "@gateway" (as "@bedrock" marks that
+    route), and that name is what a run records as provider_adapter. The direct
+    client of some models is this same OpenAI-compatible one, so without the
+    mark a gateway run could be taken for a direct run of the same model id.
     """
     import os
 
@@ -513,7 +518,12 @@ def gateway_adapter_factory(base_url: str, api_key_env: str):
     key = os.environ.get(api_key_env)
     if not key:
         raise SystemExit(f"--api-key-env: the variable {api_key_env} is not set")
-    return lambda model: make_adapter(model, api_key=key, base_url=base_url)
+    def factory(model: str):
+        adapter = make_adapter(model, api_key=key, base_url=base_url)
+        adapter.adapter_name = f"{adapter.adapter_name}@gateway"
+        return adapter
+
+    return factory
 
 
 def main() -> None:

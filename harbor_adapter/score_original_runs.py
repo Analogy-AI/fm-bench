@@ -16,15 +16,16 @@ behaves the same as this one along its whole trajectory, whichever commit it
 was started on.
 
 Runs made with different provider clients are not one sample: a run through a
-gateway (run_benchmark.py --base-url, provider_adapter "openai-chat...") uses
-another client and other model settings than a direct run of the same model id.
-The script refuses to average such a mix; --adapter NAME keeps one kind.
+gateway (run_benchmark.py --base-url, provider_adapter "...@gateway") does not
+use the provider's own endpoint, and for most models not its client either.
+The script refuses to average such a mix; --adapter NAME keeps one kind, with
+NAME as printed in the last column of a run's line.
 
 Usage (repo root):
   python harbor_adapter/score_original_runs.py RUN_ID [RUN_ID ...]
   python harbor_adapter/score_original_runs.py --model MODEL   # every matching run of MODEL
   python harbor_adapter/score_original_runs.py --model MODEL --replay
-  python harbor_adapter/score_original_runs.py --model MODEL --adapter openai-chat
+  python harbor_adapter/score_original_runs.py --model MODEL --adapter openai-chat@gateway
 """
 
 from __future__ import annotations
@@ -95,9 +96,10 @@ def main() -> None:
                     help="replay each run on this checkout's engine and compare scores")
     ap.add_argument("--model", help="add every matching run of this model in results/runs")
     ap.add_argument("--adapter", metavar="NAME",
-                    help="keep only runs whose provider_adapter is NAME (the last "
-                         "column of each run's line), e.g. openai-chat for runs "
-                         "made with run_benchmark.py --base-url")
+                    help="keep only runs whose provider_adapter is exactly NAME "
+                         "(the last column of each run's line), e.g. "
+                         "openai-chat@gateway for runs made with "
+                         "run_benchmark.py --base-url")
     args = ap.parse_args()
     ids = list(args.run_ids)
     if args.model:

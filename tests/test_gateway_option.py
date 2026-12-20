@@ -7,7 +7,7 @@ import pytest
 
 import run_benchmark
 from runner.llm_agent import LLMAgent
-from runner.providers import OpenAICompatAdapter
+from runner.providers import OpenAICompatAdapter, adapter_name_for_model
 
 URL = "http://127.0.0.1:9/v1"
 
@@ -22,12 +22,23 @@ def test_factory_builds_the_client_llmagent_builds_for_a_base_url(monkeypatch):
                       base_url=URL, verbose=False).adapter
     for a in (adapter, direct):
         assert type(a) is OpenAICompatAdapter
-        assert a.adapter_name == "openai-chat"
         assert a.model == "gemini-3-flash-preview"   # sent unchanged
         assert a.api_key == "gateway-key"            # not the provider key
         assert str(a._client.base_url).rstrip("/") == URL
     assert adapter.timeout_s == direct.timeout_s
     assert adapter.retry == direct.retry
+    # the same client, with the route marked in the name a run records
+    assert direct.adapter_name == "openai-chat"
+    assert adapter.adapter_name == "openai-chat@gateway"
+
+
+def test_the_mark_separates_a_gateway_from_the_same_direct_client(monkeypatch):
+    # Together ids use the OpenAI-compatible client on the direct path too
+    monkeypatch.setenv("GATEWAY_KEY", "gateway-key")
+    model = "deepseek-ai/DeepSeek-V4"
+    via_gateway = run_benchmark.gateway_adapter_factory(URL, "GATEWAY_KEY")(model)
+    assert via_gateway.adapter_name == "openai-chat:reasoning-on@gateway"
+    assert adapter_name_for_model(model) == "openai-chat:reasoning-on"
 
 
 def test_factory_needs_the_named_variable(monkeypatch):

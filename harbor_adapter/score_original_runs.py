@@ -110,7 +110,8 @@ def main() -> None:
         s_finals.append(s)
         rewards.append(r)
         line = (f"{rid:52s} S_final {s:8.4f} reward {r:.4f} {m.get('settle_reason')} "
-                f"engine_commit {m.get('engine_commit')}")
+                f"engine_commit {m.get('engine_commit')} "
+                f"adapter {m['config'].get('provider_adapter')}")
         if args.replay:
             rs, rh = replayed(rid)
             line += (f" | replay {rs:.4f} {'same' if abs(rs - s) < 5e-5 else 'DIFFERENT'} "

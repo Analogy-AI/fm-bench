@@ -43,11 +43,27 @@ export FMBENCH_ROOT=/path/to/this/checkout
 cd src/fm-bench && uv run fm-bench --output-dir ../../datasets/fm-bench && cd ../..
 PYTHONPATH=src/fm-bench/src uvx --from harbor \
     --with-requirements $FMBENCH_ROOT/requirements.txt \
-    harbor run -p datasets/fm-bench \
-    --agent-import-path fm_bench.parity_agent:FMBenchParityAgent -m <model>
+    harbor run -c src/fm-bench/run_fm-bench_parity.yaml
 ```
 
+The model is `model_name` in that config. The config also tells Harbor not to grade a trial that stops on an error or at the agent timeout; without it Harbor would score the unfinished game.
+
 A trial reports `engine_hash` in the verifier's `result.json` and `harness_hash` in the agent metadata of the trial's `result.json`. Two runs are comparable when both hashes equal the ones `score_original_runs.py` prints.
+
+## Through a gateway
+
+By default both sides call the model's own provider with its own key. If the key is served by an OpenAI-compatible gateway, give the gateway to both sides or to neither:
+
+```bash
+export GATEWAY_API_KEY=...
+# original side: add to the run_benchmark.py command
+    --base-url <gateway url> --api-key-env GATEWAY_API_KEY
+# Harbor side: add to the harbor run command
+    --agent fm_bench.parity_agent:FMBenchParityAgent -m <model id at the gateway> \
+    --ak gateway_base_url=<gateway url> --ak gateway_api_key_env=GATEWAY_API_KEY
+```
+
+With `--base-url` the runner uses its OpenAI-compatible client for every model, so provider-specific clients and their settings (Gemini's thinking level, for one) are not used, and the model id goes to the gateway unchanged. The key is read from the named variable only. Each run records the client it used as `provider_adapter` (`openai-chat` through a gateway); `score_original_runs.py` prints it.
 
 ## Checks that need no API key
 

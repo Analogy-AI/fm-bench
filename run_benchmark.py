@@ -494,6 +494,28 @@ def resume_run(run_id: str, verbose: bool = True,
     return result
 
 
+def gateway_adapter_factory(base_url: str, api_key_env: str):
+    """adapter_factory for --base-url: every model call goes to one
+    OpenAI-compatible endpoint (a gateway or a local server).
+
+    The adapter is the one LLMAgent builds itself when it is given base_url=:
+    make_adapter() returns OpenAICompatAdapter for any model id as soon as a
+    base URL is set. Provider-specific clients and their settings (Anthropic
+    thinking, the OpenAI Responses route, Gemini's thinking level) are not
+    used on this path, and the model id is sent to the endpoint unchanged.
+
+    The key is read from the named variable only. A provider key that happens
+    to be in the environment is never sent to another host.
+    """
+    import os
+
+    from runner.providers import make_adapter
+    key = os.environ.get(api_key_env)
+    if not key:
+        raise SystemExit(f"--api-key-env: the variable {api_key_env} is not set")
+    return lambda model: make_adapter(model, api_key=key, base_url=base_url)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="fm-bench")
     ap.add_argument("--agent", default="claude",
@@ -571,10 +593,23 @@ def main() -> None:
                     help="with --resume: continue a run that was already "
                          "SETTLED early by a cap trip (needs a higher "
                          "--spend-cap-usd); the new result supersedes")
+    ap.add_argument("--base-url", dest="base_url",
+                    help="send every model call to this OpenAI-compatible "
+                         "endpoint (a gateway or a local server) instead of "
+                         "the model's own provider; needs --api-key-env. "
+                         "Give it again with --resume")
+    ap.add_argument("--api-key-env", dest="api_key_env", metavar="VAR",
+                    help="with --base-url: the environment variable that "
+                         "holds the endpoint's API key")
     args = ap.parse_args()
+    if bool(args.base_url) != bool(args.api_key_env):
+        ap.error("--base-url and --api-key-env go together")
+    adapter_factory = (gateway_adapter_factory(args.base_url, args.api_key_env)
+                       if args.base_url else None)
     if args.resume:
         resume_run(args.resume, spend_cap_usd=args.spend_cap_usd,
-                   reopen=args.reopen, cap_mode=args.cap_mode)
+                   reopen=args.reopen, cap_mode=args.cap_mode,
+                   adapter_factory=adapter_factory)
         return
     if args.tier == "official" and not args.confirm_official:
         raise SystemExit("official tier is a large paid run; "
@@ -591,7 +626,8 @@ def main() -> None:
                   memory_mode=args.memory_mode,
                   parallel_seeds=args.parallel_seeds, salted=args.salted,
                   cap_mode=args.cap_mode, tier_mix=args.tier_mix,
-                  draft=args.draft, sealed=args.sealed, revival=args.revival)
+                  draft=args.draft, sealed=args.sealed, revival=args.revival,
+                  adapter_factory=adapter_factory)
 
 
 if __name__ == "__main__":
